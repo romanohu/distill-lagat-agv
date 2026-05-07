@@ -11,12 +11,13 @@ DO_DISTCLEAN=0
 
 usage() {
   cat <<'EOF'
-Usage: scripts/build_cpp.sh [--lacam3|--lagat|--interfaces|--planner-lacam3|--planner-lagat|--planners|--all] [--clean|--distclean]
+Usage: scripts/build_cpp.sh [--lacam3|--lagat|--multistep-pibt|--interfaces|--planner-lacam3|--planner-lagat|--planners|--all] [--clean|--distclean]
 
 Examples:
   scripts/build_cpp.sh --all
   scripts/build_cpp.sh --lacam3
   scripts/build_cpp.sh --lagat --clean
+  scripts/build_cpp.sh --multistep-pibt
   scripts/build_cpp.sh --planners
   scripts/build_cpp.sh --planner-lacam3
   scripts/build_cpp.sh --planner-lagat --clean
@@ -28,6 +29,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --lacam3) TARGET="interface-lacam3" ;;
     --lagat) TARGET="interface-lagat" ;;
+    --multistep-pibt) TARGET="interface-multistep-pibt" ;;
     --interfaces) TARGET="interfaces" ;;
     --planner-lacam3) TARGET="planner-lacam3" ;;
     --planner-lagat) TARGET="planner-lagat" ;;
@@ -53,6 +55,7 @@ build_dir_for_target() {
   case "$1" in
     interface-lacam3) echo "${REPO_ROOT}/build/interface-lacam3" ;;
     interface-lagat) echo "${REPO_ROOT}/build/interface-lagat" ;;
+    interface-multistep-pibt) echo "${REPO_ROOT}/build/interface-multistep-pibt" ;;
     planner-lacam3) echo "${REPO_ROOT}/build/lacam3" ;;
     planner-lagat) echo "${REPO_ROOT}/build/lagat" ;;
     *) echo "Unknown target: $1" >&2; exit 1 ;;
@@ -63,6 +66,7 @@ source_dir_for_target() {
   case "$1" in
     interface-lacam3) echo "${REPO_ROOT}/src/lagat/interfaces/lacam3" ;;
     interface-lagat) echo "${REPO_ROOT}/src/lagat/interfaces/lagat" ;;
+    interface-multistep-pibt) echo "${REPO_ROOT}/src/lagat/interfaces/multistep_pibt" ;;
     planner-lacam3) echo "${REPO_ROOT}/cpp_planners/lacam3" ;;
     planner-lagat) echo "${REPO_ROOT}/cpp_planners/lagat" ;;
     *) echo "Unknown target: $1" >&2; exit 1 ;;
@@ -104,6 +108,10 @@ run_build() {
       cmake -S "${source_dir}" --preset "${preset}" -B "${build_dir}"
       (cd "${source_dir}" && cmake --build --preset "${preset}" -- -j"${JOBS}")
       ;;
+    interface-multistep-pibt)
+      cmake -S "${source_dir}" -B "${build_dir}" -DCMAKE_BUILD_TYPE=Release
+      cmake --build "${build_dir}" -- -j"${JOBS}"
+      ;;
     planner-lacam3|planner-lagat)
       cmake -S "${source_dir}" -B "${build_dir}" -DCMAKE_BUILD_TYPE=Release
       cmake --build "${build_dir}" -- -j"${JOBS}"
@@ -115,10 +123,10 @@ cd "${REPO_ROOT}"
 
 targets=()
 case "${TARGET}" in
-  all) targets=("interface-lacam3" "interface-lagat" "planner-lacam3" "planner-lagat") ;;
-  interfaces) targets=("interface-lacam3" "interface-lagat") ;;
+  all) targets=("interface-lacam3" "interface-lagat" "interface-multistep-pibt" "planner-lacam3" "planner-lagat") ;;
+  interfaces) targets=("interface-lacam3" "interface-lagat" "interface-multistep-pibt") ;;
   planners) targets=("planner-lacam3" "planner-lagat") ;;
-  interface-lacam3|interface-lagat|planner-lacam3|planner-lagat) targets=("${TARGET}") ;;
+  interface-lacam3|interface-lagat|interface-multistep-pibt|planner-lacam3|planner-lagat) targets=("${TARGET}") ;;
 esac
 
 if [[ "${DO_DISTCLEAN}" -eq 1 ]]; then

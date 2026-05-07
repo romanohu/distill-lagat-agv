@@ -12,7 +12,8 @@ dependencies = [
     "matplotlib>=3.7.2",
     "numpy<2",
     "pandas>=1.4.0",
-    "pogema-toolbox",
+    "pogema-agv",
+    "pogema-toolbox-agv",
     "psutil>=5.7.0",
     "pytest>=8.4.1",
     "scipy>=1.1.0",
@@ -44,7 +45,8 @@ dev = [
 package = true
 
 [tool.uv.sources]
-pogema-toolbox = { git = "https://github.com/Kei18/pogema-toolbox.git" }
+pogema-agv = { git = "https://github.com/romanohu/pogema", branch = "agv" }
+pogema-toolbox-agv = { git = "https://github.com/romanohu/pogema-toolbox", branch = "agv" }
 torch = { index = "pytorch-cu130" }
 
 [[tool.uv.index]]
@@ -56,3 +58,4 @@ explicit = true
 build_root = "build"
 interface_lacam3_dir = "interface-lacam3"
 interface_lagat_dir = "interface-lagat"
+interface_multistep_pibt_dir = "interface-multistep-pibt"

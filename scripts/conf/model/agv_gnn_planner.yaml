@@ -1,0 +1,37 @@
+_target_: lagat.model.AGVGNNPlanner
+dim_hidden: 256
+num_encoder_layers: 2
+num_gnn_layers: 3
+num_decoder_layers: 2
+heads: 4
+comm_gnn_mode: basic
+activation: relu
+
+encoder_type: cnn
+gnn_type: gat
+decoder_type: mlp
+train_encoder: true
+train_gnn: true
+train_decoder: true
+
+cnn_mode: basic
+cnn_hidden_channels:
+  - 32
+  - 32
+  - 64
+  - 64
+  - 128
+batch_norm: false
+nMaxPoolFilterTaps: 2
+numMaxPoolStride: 2
+cnn_num_strides: null
+cnn_embedding_sizes: null
+
+transformer_mode: basic
+transformer_heads: 4
+dim_feedforward: 256
+patch_size: 1
+pos_embed_mode: learn
+max_relative_distance: 2
+pooling: cls
+torch_dropout: 0.0

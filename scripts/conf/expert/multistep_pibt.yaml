@@ -1,0 +1,15 @@
+_target_: lagat.interfaces.multistep_pibt.inference.MultistepPibtInference
+_convert_: all
+cfg:
+  _target_: lagat.interfaces.multistep_pibt.inference.MultistepPibtConfig
+  planning_horizon: 192
+  goal_hold_time: 0
+  time_limit_sec: 60.0
+  macro_depth: 4
+  macro_candidate_limit: 96
+  macro_commit_steps: 2
+  macro_beam_width: 0
+  intention_bonus: 0
+  oscillation_penalty: 1000
+  flow_pressure_bonus: 0
+  history_window: 4

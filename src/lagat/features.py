@@ -38,6 +38,26 @@ def get_cost_to_go_matrices(onestep_observations) -> np.ndarray:
     )
 
 
+def has_heading_observations(observations) -> bool:
+    return any("global_heading" in obs for obs in observations)
+
+
+def rotate_feature_to_heading(feature: np.ndarray, heading: int) -> np.ndarray:
+    return np.rot90(feature, k=int(heading) % 4, axes=(-2, -1)).copy()
+
+
+def rotate_delta_to_heading(delta: np.ndarray, heading: int) -> np.ndarray:
+    row_delta, col_delta = delta
+    heading = int(heading) % 4
+    if heading == 0:
+        return np.array([row_delta, col_delta])
+    if heading == 1:
+        return np.array([-col_delta, row_delta])
+    if heading == 2:
+        return np.array([-row_delta, -col_delta])
+    return np.array([col_delta, -row_delta])
+
+
 def get_node_feature_from_observations(
     observations,
     obs_radius: int,
@@ -45,6 +65,7 @@ def get_node_feature_from_observations(
 ) -> np.ndarray:
     fov_size = obs_radius * 2 + 1
     node_features = []
+    has_headings = has_heading_observations(observations)
     for agent_idx, observation in enumerate(observations):
         obs_agent = np.array(observation["agents"])
         obs_cost_to_go = np.ones((fov_size, fov_size))
@@ -69,7 +90,12 @@ def get_node_feature_from_observations(
         y_d = centre_y - (g_agent_y - y_min)
         obs_cost_to_go[x_d : x_d + C.shape[0], y_d : y_d + C.shape[1]] = C
 
-        node_features.append(np.stack([obs_cost_to_go, obs_agent]))
+        feature = np.stack([obs_cost_to_go, obs_agent])
+        if has_headings:
+            feature = rotate_feature_to_heading(
+                feature, observation.get("global_heading", 0)
+            )
+        node_features.append(feature)
     node_features = np.stack(node_features)
     return node_features
 
@@ -100,9 +126,15 @@ def get_pyg_data_from_observations(
 
     # edge features
     edge_index, _ = dense_to_sparse(torch.tensor(Adj))
+    has_headings = has_heading_observations(observations)
+    headings = [obs.get("global_heading", 0) for obs in observations]
 
     def ef(i, j):
-        pos_diff = global_xys[i] - global_xys[j]
+        if has_headings:
+            pos_diff = global_xys[j] - global_xys[i]
+            pos_diff = rotate_delta_to_heading(pos_diff, headings[i])
+        else:
+            pos_diff = global_xys[i] - global_xys[j]
         return (*pos_diff, np.abs(pos_diff).sum())
 
     edge_attr = torch.from_numpy(np.array([ef(i, j) for i, j in edge_index.T])).float()

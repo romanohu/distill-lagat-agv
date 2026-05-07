@@ -179,3 +179,8 @@ result.txt
 libtorch/
 /**/local/
 /**/.local/
+
+# agent
+.codex/
+.agents/
+codex

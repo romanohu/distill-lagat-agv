@@ -1,0 +1,29 @@
+_target_: lagat.grid_config_generator.grid_config_generator_factory
+_convert_: all
+cands_num_agents: [16,24,32]
+obs_radius: 5
+collision_system: "soft"
+max_episode_steps: 128
+action_scheme: "oriented_v1"
+map_type_probs: [1.0]
+map_types:
+  - _target_: pogema_toolbox.generators.warehouse_generator.WarehouseRangeSettings
+    size_min: 17
+    size_max: 21
+    wall_width_min: 2
+    wall_width_max: 8
+    wall_height_min: 2
+    wall_height_max: 6
+    num_wall_cols_min: 1
+    num_wall_cols_max: 4
+    num_wall_rows_min: 1
+    num_wall_rows_max: 4
+    side_pad_min: 1
+    side_pad_max: 3
+    horizontal_gap_min: 2
+    horizontal_gap_max: 2
+    vertical_gap: 2
+    vertical_gap_min: 2
+    vertical_gap_max: 2
+    wfi_instance: false
+    block_extra_space: false

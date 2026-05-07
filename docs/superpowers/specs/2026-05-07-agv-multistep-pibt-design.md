@@ -23,16 +23,17 @@ All implementation work happens on the local `agv` branch.
 
 The `agv` branch may intentionally switch AGV-related dependencies and configs
 where that keeps the code simpler. In particular, `pogema` and
-`pogema-toolbox` should point only at the AGV branches. Old dependency lines may
-remain commented out for reference, but runtime dependency resolution should use
-only the AGV versions.
+`pogema-toolbox` should point only at the AGV branches. The dependency names are
+`pogema-agv` and `pogema-toolbox-agv` because the remote branch package metadata
+uses those names. The runtime import modules remain `pogema` and
+`pogema_toolbox`.
 
 ## Dependencies
 
 Update `pyproject.toml`:
 
-- `pogema`: `https://github.com/romanohu/pogema`, branch `agv`
-- `pogema-toolbox`: `https://github.com/romanohu/pogema-toolbox`, branch `agv`
+- `pogema-agv`: `https://github.com/romanohu/pogema`, branch `agv`
+- `pogema-toolbox-agv`: `https://github.com/romanohu/pogema-toolbox`, branch `agv`
 
 Do not vendor `external/pogema` or `external/pogema_toolbox` into this repo.
 Keeping them as git dependencies preserves the original repository shape better.
