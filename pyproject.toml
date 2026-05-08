@@ -57,5 +57,6 @@ explicit = true
 [tool.lagat.cpp]
 build_root = "build"
 interface_lacam3_dir = "interface-lacam3"
+interface_lacam3_oriented_dir = "interface-lacam3-oriented"
 interface_lagat_dir = "interface-lagat"
 interface_multistep_pibt_dir = "interface-multistep-pibt"

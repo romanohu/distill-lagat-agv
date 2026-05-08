@@ -23,6 +23,15 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    },
+    {
+      "name": "interface-lacam3-oriented",
+      "displayName": "Interface LaCAM3 Oriented",
+      "description": "Configure LaCAM3 oriented Python interface library",
+      "binaryDir": "${sourceDir}/../../../../build/interface-lacam3-oriented",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     }
   ],
   "buildPresets": [
@@ -33,6 +42,10 @@
     {
       "name": "interface-lagat",
       "configurePreset": "interface-lagat"
+    },
+    {
+      "name": "interface-lacam3-oriented",
+      "configurePreset": "interface-lacam3-oriented"
     }
   ]
 }

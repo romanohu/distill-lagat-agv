@@ -5,7 +5,7 @@ dataset_size: 100  # -> 100MB
 
 defaults:
   - expert: lacam3
-  - grid_config: random_maze_mixed
+  - grid_config: warehouse_agv
   - _self_
 
 

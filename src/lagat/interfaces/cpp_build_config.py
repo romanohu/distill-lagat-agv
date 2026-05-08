@@ -117,12 +117,59 @@ def _run_direct_compile_multistep_pibt(repo_root: Path, lib_path: Path) -> None:
         )
 
 
+def _run_direct_compile_lacam3_oriented(repo_root: Path, lib_path: Path) -> None:
+    interface_dir = repo_root / "src" / "lagat" / "interfaces" / "lacam3_oriented"
+    planner_dir = repo_root / "cpp_planners" / "lacam3" / "lacam3"
+    sources = [
+        interface_dir / "main.cpp",
+        *sorted((planner_dir / "src").glob("*.cpp")),
+    ]
+    missing = [str(path) for path in sources if not path.exists()]
+    if missing:
+        raise RuntimeError(
+            "Automatic direct C++ build failed because required sources are missing: "
+            + ", ".join(missing)
+        )
+
+    lib_path.parent.mkdir(parents=True, exist_ok=True)
+    shared_flag = "-dynamiclib" if platform.system() == "Darwin" else "-shared"
+    command = [
+        _compiler_command(),
+        "-std=c++17",
+        "-O3",
+        "-DNDEBUG",
+        "-fPIC",
+        "-pthread",
+        shared_flag,
+        "-o",
+        str(lib_path),
+        *[str(source) for source in sources],
+        "-I",
+        str(planner_dir / "include"),
+    ]
+    result = subprocess.run(
+        command,
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "Automatic direct C++ build failed while running "
+            f"`{' '.join(command)}`.\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+        )
+
+
 def ensure_lib_exists(lib_path: Path, interface_key: str) -> None:
     if lib_path.exists():
         return
     repo_root = _find_repo_root(lib_path)
     if interface_key == "multistep-pibt" and shutil.which("cmake") is None:
         _run_direct_compile_multistep_pibt(repo_root, lib_path)
+        if lib_path.exists():
+            return
+    if interface_key == "lacam3-oriented" and shutil.which("cmake") is None:
+        _run_direct_compile_lacam3_oriented(repo_root, lib_path)
         if lib_path.exists():
             return
     script = repo_root / "scripts/build_cpp.sh"
