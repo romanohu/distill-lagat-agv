@@ -5,7 +5,11 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <optional>
+#include <queue>
+#include <random>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -45,6 +49,7 @@ struct Candidate
 };
 
 using MacroPath = std::vector<State>;
+using ForcedNextStates = std::vector<std::optional<State>>;
 
 struct MacroCandidate
 {
@@ -605,6 +610,113 @@ bool same_path(const MacroPath& lhs, const MacroPath& rhs)
   return lhs == rhs;
 }
 
+bool matches_forced_next(
+    const ForcedNextStates* forced_next,
+    int agent,
+    const MacroPath& path)
+{
+  if (forced_next == nullptr || agent >= static_cast<int>(forced_next->size()) ||
+      !(*forced_next)[static_cast<std::size_t>(agent)].has_value()) {
+    return true;
+  }
+  return path.size() > 1 &&
+         same_state(path[1], *(*forced_next)[static_cast<std::size_t>(agent)]);
+}
+
+bool moved_into_vacated_cell(
+    const Cell& from,
+    const Cell& to,
+    const Cell& other_from,
+    const Cell& other_to)
+{
+  return !same_cell(from, to) && !same_cell(other_from, other_to) &&
+         same_cell(to, other_from);
+}
+
+bool has_pairwise_step_conflict(
+    const Cell& lhs_from,
+    const Cell& lhs_to,
+    const Cell& rhs_from,
+    const Cell& rhs_to)
+{
+  if (same_cell(lhs_to, rhs_to)) return true;
+  if (same_cell(lhs_to, rhs_from) && same_cell(rhs_to, lhs_from) &&
+      !same_cell(lhs_from, lhs_to)) {
+    return true;
+  }
+  return moved_into_vacated_cell(lhs_from, lhs_to, rhs_from, rhs_to) ||
+         moved_into_vacated_cell(rhs_from, rhs_to, lhs_from, lhs_to);
+}
+
+int active_action_count(const std::vector<Action>& actions)
+{
+  return static_cast<int>(
+      std::count_if(actions.begin(), actions.end(), [](Action action) {
+        return action != Action::kWait;
+      }));
+}
+
+bool path_less(const MacroPath& lhs, const MacroPath& rhs)
+{
+  const std::size_t size = std::min(lhs.size(), rhs.size());
+  for (std::size_t index = 0; index < size; ++index) {
+    if (lhs[index].row != rhs[index].row) return lhs[index].row < rhs[index].row;
+    if (lhs[index].col != rhs[index].col) return lhs[index].col < rhs[index].col;
+    if (lhs[index].heading != rhs[index].heading) {
+      return lhs[index].heading < rhs[index].heading;
+    }
+  }
+  return lhs.size() < rhs.size();
+}
+
+bool macro_candidate_less(const MacroCandidate& lhs, const MacroCandidate& rhs)
+{
+  if (lhs.score != rhs.score) return lhs.score < rhs.score;
+  const int lhs_active_actions = active_action_count(lhs.actions);
+  const int rhs_active_actions = active_action_count(rhs.actions);
+  if (lhs_active_actions != rhs_active_actions) {
+    return lhs_active_actions < rhs_active_actions;
+  }
+  return path_less(lhs.states, rhs.states);
+}
+
+bool endpoint_pruning_candidate_less(
+    const MacroCandidate& lhs,
+    const MacroCandidate& rhs)
+{
+  const int lhs_active_actions = active_action_count(lhs.actions);
+  const int rhs_active_actions = active_action_count(rhs.actions);
+  if (lhs_active_actions != rhs_active_actions) {
+    return lhs_active_actions < rhs_active_actions;
+  }
+  return macro_candidate_less(lhs, rhs);
+}
+
+void prune_macro_candidates_by_endpoint(
+    const Problem& problem,
+    std::vector<MacroCandidate>& candidates)
+{
+  std::vector<int> best_by_endpoint(
+      static_cast<std::size_t>(problem.height * problem.width * 4), -1);
+  std::vector<MacroCandidate> pruned;
+  pruned.reserve(candidates.size());
+  for (MacroCandidate& candidate : candidates) {
+    const int endpoint = state_index(problem, candidate.states.back());
+    const int best_index = best_by_endpoint[static_cast<std::size_t>(endpoint)];
+    if (best_index < 0) {
+      best_by_endpoint[static_cast<std::size_t>(endpoint)] =
+          static_cast<int>(pruned.size());
+      pruned.push_back(std::move(candidate));
+      continue;
+    }
+    MacroCandidate& best = pruned[static_cast<std::size_t>(best_index)];
+    if (endpoint_pruning_candidate_less(candidate, best)) {
+      best = std::move(candidate);
+    }
+  }
+  candidates = std::move(pruned);
+}
+
 void enumerate_macro_candidates(
     const Problem& problem,
     const SolverConfig& config,
@@ -669,7 +781,8 @@ std::vector<MacroCandidate> build_macro_candidates(
     const std::vector<MacroPath>& intentions,
     const Solution& solution,
     int agent,
-    int depth)
+    int depth,
+    const ForcedNextStates* forced_next = nullptr)
 {
   MacroPath path;
   path.reserve(static_cast<std::size_t>(depth + 1));
@@ -693,14 +806,31 @@ std::vector<MacroCandidate> build_macro_candidates(
       candidates,
       seen_paths);
   if (expired(budget)) return candidates;
-  std::stable_sort(candidates.begin(), candidates.end(), [](const MacroCandidate& lhs,
-                                                            const MacroCandidate& rhs) {
-    return lhs.score < rhs.score;
-  });
+  if (forced_next != nullptr) {
+    candidates.erase(
+        std::remove_if(
+            candidates.begin(),
+            candidates.end(),
+            [&](const MacroCandidate& candidate) {
+              return !matches_forced_next(forced_next, agent, candidate.states);
+            }),
+        candidates.end());
+  }
   const int limit = normalized_macro_candidate_limit(config);
   if (static_cast<int>(candidates.size()) > limit) {
+    // MAWPF-style pruning: discard redundant, higher-motion paths to the same endpoint
+    // before selecting the top scoring candidates.
+    prune_macro_candidates_by_endpoint(problem, candidates);
+  }
+  if (static_cast<int>(candidates.size()) > limit) {
+    std::partial_sort(
+        candidates.begin(),
+        candidates.begin() + limit,
+        candidates.end(),
+        macro_candidate_less);
     candidates.resize(static_cast<std::size_t>(limit));
   }
+  std::stable_sort(candidates.begin(), candidates.end(), macro_candidate_less);
   MacroPath hold_path(static_cast<std::size_t>(depth + 1),
                       current[static_cast<std::size_t>(agent)]);
   std::vector<Action> hold_actions(static_cast<std::size_t>(depth), Action::kWait);
@@ -721,16 +851,14 @@ std::vector<MacroCandidate> build_macro_candidates(
       candidates.begin(), candidates.end(), [&](const MacroCandidate& candidate) {
         return same_path(candidate.states, hold_path);
       });
-  if (!has_hold && hold_candidate.score < kInfDistance) {
+  if (!has_hold && hold_candidate.score < kInfDistance &&
+      matches_forced_next(forced_next, agent, hold_path)) {
     if (static_cast<int>(candidates.size()) >= limit) {
       candidates.back() = hold_candidate;
     } else {
       candidates.push_back(hold_candidate);
     }
-    std::stable_sort(candidates.begin(), candidates.end(), [](const MacroCandidate& lhs,
-                                                              const MacroCandidate& rhs) {
-      return lhs.score < rhs.score;
-    });
+    std::stable_sort(candidates.begin(), candidates.end(), macro_candidate_less);
   }
   return candidates;
 }
@@ -745,6 +873,7 @@ struct MacroStepBuilder
   const std::vector<int>& occupants;
   const std::vector<MacroPath>& intentions;
   const Solution& solution;
+  const ForcedNextStates* forced_next;
   std::vector<int>& pressure;
   std::vector<MacroPath>& paths;
   std::vector<int>& assigned;
@@ -774,8 +903,7 @@ struct MacroStepBuilder
         const Cell other_next =
             agv_common::state_cell(paths[static_cast<std::size_t>(other)]
                                              [static_cast<std::size_t>(step)]);
-        if (same_cell(candidate_cell, other_from) && same_cell(from_cell, other_next) &&
-            !same_cell(from_cell, candidate_cell)) {
+        if (has_pairwise_step_conflict(from_cell, candidate_cell, other_from, other_next)) {
           return false;
         }
       }
@@ -819,7 +947,17 @@ struct MacroStepBuilder
 
     auto candidates =
         build_macro_candidates(
-            problem, config, budget, distances, current, pressure, intentions, solution, agent, depth);
+            problem,
+            config,
+            budget,
+            distances,
+            current,
+            pressure,
+            intentions,
+            solution,
+            agent,
+            depth,
+            forced_next);
     if (expired(budget)) {
       visiting[static_cast<std::size_t>(agent)] = 0;
       return false;
@@ -867,7 +1005,7 @@ struct MacroStepBuilder
 
     const State wait_state = current[static_cast<std::size_t>(agent)];
     MacroPath hold_path(static_cast<std::size_t>(depth + 1), wait_state);
-    if (can_use_path(agent, hold_path)) {
+    if (matches_forced_next(forced_next, agent, hold_path) && can_use_path(agent, hold_path)) {
       reserve_path(agent, hold_path);
     }
     visiting[static_cast<std::size_t>(agent)] = 0;
@@ -897,14 +1035,11 @@ bool hard_conflicts_with_assigned(
           agv_common::state_cell(candidate[static_cast<std::size_t>(step)]);
       const Cell other_cell =
           agv_common::state_cell(other_path[static_cast<std::size_t>(step)]);
-      if (same_cell(candidate_cell, other_cell)) return true;
-
       const Cell candidate_from =
           agv_common::state_cell(candidate[static_cast<std::size_t>(step - 1)]);
       const Cell other_from =
           agv_common::state_cell(other_path[static_cast<std::size_t>(step - 1)]);
-      if (same_cell(candidate_cell, other_from) && same_cell(other_cell, candidate_from) &&
-          !same_cell(candidate_from, candidate_cell)) {
+      if (has_pairwise_step_conflict(candidate_from, candidate_cell, other_from, other_cell)) {
         return true;
       }
     }
@@ -932,16 +1067,22 @@ long long soft_conflict_penalty_with_assigned(
           agv_common::state_cell(candidate[static_cast<std::size_t>(step)]);
       const Cell other_cell =
           agv_common::state_cell(other_path[static_cast<std::size_t>(step)]);
-      if (same_cell(candidate_cell, other_cell)) {
-        penalty += vertex_penalty * static_cast<long long>(depth - step + 1);
-      }
-
       const Cell candidate_from =
           agv_common::state_cell(candidate[static_cast<std::size_t>(step - 1)]);
       const Cell other_from =
           agv_common::state_cell(other_path[static_cast<std::size_t>(step - 1)]);
-      if (same_cell(candidate_cell, other_from) && same_cell(other_cell, candidate_from) &&
-          !same_cell(candidate_from, candidate_cell)) {
+      if (same_cell(candidate_cell, other_cell)) {
+        penalty += vertex_penalty * static_cast<long long>(depth - step + 1);
+      }
+      const bool swap_conflict =
+          same_cell(candidate_cell, other_from) && same_cell(other_cell, candidate_from) &&
+          !same_cell(candidate_from, candidate_cell);
+      const bool follower_conflict =
+          moved_into_vacated_cell(candidate_from, candidate_cell, other_from, other_cell) ||
+          moved_into_vacated_cell(other_from, other_cell, candidate_from, candidate_cell);
+      if (swap_conflict) {
+        penalty += edge_penalty * static_cast<long long>(depth - step + 1);
+      } else if (follower_conflict) {
         penalty += edge_penalty * static_cast<long long>(depth - step + 1);
       }
     }
@@ -989,7 +1130,8 @@ std::vector<MacroPath> build_beam_joint_assignment(
     const Solution& solution,
     const std::vector<int>& order,
     int depth,
-    int hard_steps)
+    int hard_steps,
+    const ForcedNextStates* forced_next)
 {
   std::vector<MacroPath> hold_paths(current.size());
   for (int agent = 0; agent < static_cast<int>(current.size()); ++agent) {
@@ -1005,7 +1147,17 @@ std::vector<MacroPath> build_beam_joint_assignment(
     if (expired(budget)) return hold_paths;
     std::vector<MacroCandidate> candidates =
         build_macro_candidates(
-            problem, config, budget, distances, current, pressure, intentions, solution, agent, depth);
+            problem,
+            config,
+            budget,
+            distances,
+            current,
+            pressure,
+            intentions,
+            solution,
+            agent,
+            depth,
+            forced_next);
     std::vector<BeamNode> next_beam;
     next_beam.reserve(static_cast<std::size_t>(beam_width * 2));
     for (const BeamNode& node : beam) {
@@ -1067,13 +1219,10 @@ bool has_tail_conflict(
         const Cell other_cell =
             agv_common::state_cell(paths[static_cast<std::size_t>(other)]
                                              [static_cast<std::size_t>(step)]);
-        if (same_cell(agent_cell, other_cell)) return true;
-
         const Cell other_from =
             agv_common::state_cell(paths[static_cast<std::size_t>(other)]
                                              [static_cast<std::size_t>(step - 1)]);
-        if (same_cell(agent_cell, other_from) && same_cell(other_cell, agent_from) &&
-            !same_cell(agent_from, agent_cell)) {
+        if (has_pairwise_step_conflict(agent_from, agent_cell, other_from, other_cell)) {
           return true;
         }
       }
@@ -1090,7 +1239,8 @@ BuildResult build_next_configs(
     const Config& current,
     const std::vector<MacroPath>& intentions,
     const Solution& solution,
-    std::vector<int>& priority_age)
+    std::vector<int>& priority_age,
+    const ForcedNextStates* forced_next = nullptr)
 {
   const int depth = normalized_macro_depth(config);
   std::vector<int> pressure =
@@ -1129,7 +1279,8 @@ BuildResult build_next_configs(
         solution,
         order,
         depth,
-        commit_steps);
+        commit_steps,
+        forced_next);
     if (expired(budget)) return BuildResult{{}, std::move(paths), true};
   } else {
     std::vector<int> assigned(current.size(), 0);
@@ -1151,6 +1302,7 @@ BuildResult build_next_configs(
         occupants,
         intentions,
         solution,
+        forced_next,
         pressure,
         paths,
         assigned,
@@ -1181,6 +1333,246 @@ BuildResult build_next_configs(
     configs.push_back(std::move(next));
   }
   return BuildResult{std::move(configs), std::move(paths), expired(budget)};
+}
+
+struct LacamLowLevelNode
+{
+  std::vector<int> who;
+  std::vector<State> where;
+  int depth = 0;
+
+  LacamLowLevelNode() = default;
+
+  LacamLowLevelNode(const LacamLowLevelNode& parent, int agent, const State& state)
+      : who(parent.who), where(parent.where), depth(parent.depth + 1)
+  {
+    who.push_back(agent);
+    where.push_back(state);
+  }
+};
+
+struct LacamConfigHasher
+{
+  std::size_t operator()(const Config& config) const noexcept
+  {
+    std::size_t seed = config.size();
+    for (const State& state : config) {
+      const std::size_t value =
+          static_cast<std::size_t>((state.row * 73856093) ^
+                                   (state.col * 19349663) ^
+                                   (state.heading * 83492791));
+      seed ^= value + 0x9e3779b9U + (seed << 6U) + (seed >> 2U);
+    }
+    return seed;
+  }
+};
+
+int lacam_heuristic(
+    const Problem& problem,
+    const DistanceTable& distances,
+    const Config& config)
+{
+  int value = 0;
+  for (int agent = 0; agent < static_cast<int>(config.size()); ++agent) {
+    const int distance = distance_to_goal(problem, distances, agent, config[agent]);
+    value += distance >= kInfDistance ? kInfDistance / 4 : distance;
+  }
+  return value;
+}
+
+int lacam_edge_cost(const Problem& problem, const Config& from, const Config& to)
+{
+  int cost = 0;
+  for (int agent = 0; agent < static_cast<int>(from.size()); ++agent) {
+    const Cell goal = problem.goals[static_cast<std::size_t>(agent)];
+    if (!same_cell(agv_common::state_cell(from[static_cast<std::size_t>(agent)]), goal) ||
+        !same_cell(agv_common::state_cell(to[static_cast<std::size_t>(agent)]), goal)) {
+      ++cost;
+    }
+  }
+  return cost;
+}
+
+std::vector<int> next_lacam_priority_age(
+    const Problem& problem,
+    const Config& config,
+    const std::vector<int>& parent_priority_age)
+{
+  std::vector<int> priority_age(config.size(), 0);
+  for (std::size_t agent = 0; agent < config.size(); ++agent) {
+    if (same_cell(agv_common::state_cell(config[agent]), problem.goals[agent])) {
+      priority_age[agent] = std::max(0, parent_priority_age[agent] - 1);
+    } else {
+      priority_age[agent] = parent_priority_age[agent] + 1;
+    }
+  }
+  return priority_age;
+}
+
+std::vector<State> build_lacam_next_state_candidates(
+    const Problem& problem,
+    const State& state)
+{
+  static constexpr Action kActions[4] = {
+      Action::kForward, Action::kTurnLeft, Action::kTurnRight, Action::kWait};
+  std::vector<State> candidates;
+  candidates.reserve(4);
+  std::unordered_set<int> seen;
+  for (const Action action : kActions) {
+    const auto maybe_next = agv_common::apply_action(problem, state, action);
+    if (!maybe_next.has_value()) continue;
+    const State next = *maybe_next;
+    const int index = state_index(problem, next);
+    if (!seen.insert(index).second) continue;
+    candidates.push_back(next);
+  }
+  return candidates;
+}
+
+struct LacamHNode
+{
+  Config config;
+  LacamHNode* parent = nullptr;
+  int timestep = 0;
+  int g = 0;
+  int h = 0;
+  int f = 0;
+  std::vector<int> priority_age;
+  std::vector<int> order;
+  std::queue<LacamLowLevelNode*> search_tree;
+
+  LacamHNode(
+      const Problem& problem,
+      const SolverConfig& solver_config,
+      const DistanceTable& distances,
+      const Config& node_config,
+      LacamHNode* parent_node)
+      : config(node_config),
+        parent(parent_node),
+        timestep(parent_node == nullptr ? 0 : parent_node->timestep + 1),
+        g(parent_node == nullptr
+              ? 0
+              : parent_node->g + lacam_edge_cost(problem, parent_node->config, node_config)),
+        h(lacam_heuristic(problem, distances, node_config)),
+        f(g + h),
+        priority_age(parent_node == nullptr
+                         ? std::vector<int>(node_config.size(), 0)
+                         : next_lacam_priority_age(
+                               problem, node_config, parent_node->priority_age)),
+        order()
+  {
+    search_tree.push(new LacamLowLevelNode());
+    order.reserve(node_config.size());
+    for (int agent = 0; agent < static_cast<int>(node_config.size()); ++agent) {
+      order.push_back(agent);
+    }
+    std::stable_sort(order.begin(), order.end(), [&](int lhs, int rhs) {
+      const int lhs_priority = priority_age[static_cast<std::size_t>(lhs)] *
+                               solver_config.base_priority_step;
+      const int rhs_priority = priority_age[static_cast<std::size_t>(rhs)] *
+                               solver_config.base_priority_step;
+      if (lhs_priority != rhs_priority) return lhs_priority > rhs_priority;
+      const int lhs_distance = distance_to_goal(problem, distances, lhs, node_config[lhs]);
+      const int rhs_distance = distance_to_goal(problem, distances, rhs, node_config[rhs]);
+      if (lhs_distance != rhs_distance) return lhs_distance > rhs_distance;
+      return lhs < rhs;
+    });
+  }
+
+  ~LacamHNode()
+  {
+    while (!search_tree.empty()) {
+      delete search_tree.front();
+      search_tree.pop();
+    }
+  }
+
+  LacamLowLevelNode* next_lowlevel_node(
+      const Problem& problem,
+      std::mt19937& random)
+  {
+    if (search_tree.empty()) return nullptr;
+    LacamLowLevelNode* node = search_tree.front();
+    search_tree.pop();
+    if (node->depth < static_cast<int>(config.size())) {
+      const int agent = order[static_cast<std::size_t>(node->depth)];
+      std::vector<State> candidates = build_lacam_next_state_candidates(
+          problem, config[static_cast<std::size_t>(agent)]);
+      std::shuffle(candidates.begin(), candidates.end(), random);
+      for (const State& candidate : candidates) {
+        search_tree.push(new LacamLowLevelNode(*node, agent, candidate));
+      }
+    }
+    return node;
+  }
+};
+
+ForcedNextStates forced_next_from_lacam_node(
+    int num_agents,
+    const LacamLowLevelNode& node)
+{
+  ForcedNextStates forced_next(static_cast<std::size_t>(num_agents));
+  for (int index = 0; index < node.depth; ++index) {
+    forced_next[static_cast<std::size_t>(node.who[static_cast<std::size_t>(index)])] =
+        node.where[static_cast<std::size_t>(index)];
+  }
+  return forced_next;
+}
+
+bool config_matches_forced_next(const Config& config, const ForcedNextStates& forced_next)
+{
+  for (int agent = 0; agent < static_cast<int>(config.size()); ++agent) {
+    if (!forced_next[static_cast<std::size_t>(agent)].has_value()) continue;
+    if (!same_state(
+            config[static_cast<std::size_t>(agent)],
+            *forced_next[static_cast<std::size_t>(agent)])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+Solution backtrack_lacam_solution(const LacamHNode* node)
+{
+  Solution solution;
+  for (const LacamHNode* current = node; current != nullptr; current = current->parent) {
+    solution.push_back(current->config);
+  }
+  std::reverse(solution.begin(), solution.end());
+  return solution;
+}
+
+bool make_lacam_successor(
+    const Problem& problem,
+    const SolverConfig& config,
+    const Budget& budget,
+    const DistanceTable& distances,
+    const LacamHNode& high_node,
+    const LacamLowLevelNode& low_node,
+    Config& next)
+{
+  SolverConfig rolling_config = config;
+  rolling_config.macro_commit_steps = 1;
+  const ForcedNextStates forced_next =
+      forced_next_from_lacam_node(static_cast<int>(high_node.config.size()), low_node);
+  std::vector<MacroPath> intentions(high_node.config.size());
+  Solution history = backtrack_lacam_solution(&high_node);
+  std::vector<int> priority_age = high_node.priority_age;
+  BuildResult build_result = build_next_configs(
+      problem,
+      rolling_config,
+      budget,
+      distances,
+      high_node.config,
+      intentions,
+      history,
+      priority_age,
+      &forced_next);
+  if (build_result.timed_out || build_result.configs.empty()) return false;
+  next = std::move(build_result.configs.front());
+  if (!config_matches_forced_next(next, forced_next)) return false;
+  std::string error;
+  return agv_common::is_conflict_free_step(high_node.config, next, &error);
 }
 
 Solution start_solution(const Problem& problem)
@@ -1306,6 +1698,120 @@ PlanResult solve(const Problem& problem, const SolverConfig& config)
     result.message = "pibt_stalled";
   }
   result.solution = std::move(solution);
+  return result;
+}
+
+PlanResult solve_lacam(const Problem& problem, const SolverConfig& config)
+{
+  PlanResult result;
+  if (problem.height <= 0 || problem.width <= 0 ||
+      problem.starts.size() != problem.goals.size()) {
+    result.status = ResultStatus::kError;
+    result.message = "invalid_problem";
+    return result;
+  }
+  if (problem.starts.empty()) {
+    result.status = ResultStatus::kSolved;
+    result.solution.push_back({});
+    return result;
+  }
+  if (has_duplicate_start_cells(problem)) {
+    result.status = ResultStatus::kError;
+    result.solution = start_solution(problem);
+    result.message = "duplicate_start_cell";
+    return result;
+  }
+
+  const int horizon = std::max(1, config.planning_horizon);
+  Budget budget;
+  if (config.time_limit_sec > 0.0) {
+    budget.limited = true;
+    budget.deadline = Clock::now() +
+                      std::chrono::milliseconds(
+                          std::max(1, static_cast<int>(config.time_limit_sec * 1000.0)));
+  }
+
+  const DistanceTable distances = compute_reverse_distances(problem);
+  if (!starts_can_reach_goals(problem, distances, horizon)) {
+    result.status = ResultStatus::kError;
+    result.solution = start_solution(problem);
+    result.message = "unreachable_goal";
+    return result;
+  }
+
+  std::mt19937 random(0);
+  std::deque<LacamHNode*> open;
+  std::unordered_map<Config, LacamHNode*, LacamConfigHasher> explored;
+  std::vector<LacamHNode*> nodes;
+  nodes.reserve(1024);
+
+  auto create_node = [&](const Config& node_config, LacamHNode* parent) {
+    LacamHNode* node =
+        new LacamHNode(problem, config, distances, node_config, parent);
+    explored.emplace(node->config, node);
+    nodes.push_back(node);
+    return node;
+  };
+
+  LacamHNode* init = create_node(problem.starts, nullptr);
+  LacamHNode* best = init;
+  LacamHNode* goal = nullptr;
+  open.push_front(init);
+
+  while (!open.empty() && !expired(budget)) {
+    LacamHNode* current = open.front();
+    if (all_at_goals(problem, current->config)) {
+      goal = current;
+      break;
+    }
+    if (current->timestep >= horizon) {
+      open.pop_front();
+      continue;
+    }
+
+    LacamLowLevelNode* low_node = current->next_lowlevel_node(problem, random);
+    if (low_node == nullptr) {
+      open.pop_front();
+      continue;
+    }
+
+    Config next;
+    const bool has_successor =
+        make_lacam_successor(problem, config, budget, distances, *current, *low_node, next);
+    delete low_node;
+    if (!has_successor) continue;
+
+    const auto known = explored.find(next);
+    if (known != explored.end()) {
+      LacamHNode* known_node = known->second;
+      if (known_node->h < best->h ||
+          (known_node->h == best->h && known_node->timestep > best->timestep)) {
+        best = known_node;
+      }
+      if (known_node != current) open.push_front(known_node);
+      continue;
+    }
+
+    LacamHNode* successor = create_node(next, current);
+    if (successor->h < best->h ||
+        (successor->h == best->h && successor->timestep > best->timestep)) {
+      best = successor;
+    }
+    open.push_front(successor);
+  }
+
+  if (goal != nullptr) {
+    result.status = ResultStatus::kSolved;
+    result.solution = backtrack_lacam_solution(goal);
+  } else {
+    result.status = ResultStatus::kPartial;
+    result.message = expired(budget) ? "lacam_timeout" : "lacam_exhausted";
+    result.solution = backtrack_lacam_solution(best);
+  }
+
+  for (LacamHNode* node : nodes) {
+    delete node;
+  }
   return result;
 }
 

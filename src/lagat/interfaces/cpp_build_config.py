@@ -66,11 +66,11 @@ def _compiler_command() -> str:
     return compiler
 
 
-def _run_direct_compile_multistep_pibt(repo_root: Path, lib_path: Path) -> None:
+def _multistep_pibt_sources(repo_root: Path) -> list[Path]:
     interface_dir = repo_root / "src" / "lagat" / "interfaces" / "multistep_pibt"
     planner_dir = repo_root / "cpp_planners" / "multistep_pibt"
     common_dir = repo_root / "cpp_planners" / "agv_common"
-    sources = [
+    return [
         interface_dir / "main.cpp",
         planner_dir / "src" / "solver.cpp",
         common_dir / "src" / "parsing.cpp",
@@ -78,6 +78,20 @@ def _run_direct_compile_multistep_pibt(repo_root: Path, lib_path: Path) -> None:
         common_dir / "src" / "validation.cpp",
         common_dir / "src" / "serialization.cpp",
     ]
+
+
+def _needs_rebuild(lib_path: Path, sources: list[Path]) -> bool:
+    if not lib_path.exists():
+        return True
+    lib_mtime = lib_path.stat().st_mtime
+    return any(source.exists() and source.stat().st_mtime > lib_mtime for source in sources)
+
+
+def _run_direct_compile_multistep_pibt(repo_root: Path, lib_path: Path) -> None:
+    interface_dir = repo_root / "src" / "lagat" / "interfaces" / "multistep_pibt"
+    planner_dir = repo_root / "cpp_planners" / "multistep_pibt"
+    common_dir = repo_root / "cpp_planners" / "agv_common"
+    sources = _multistep_pibt_sources(repo_root)
     missing = [str(path) for path in sources if not path.exists()]
     if missing:
         raise RuntimeError(
@@ -161,9 +175,13 @@ def _run_direct_compile_lacam3_oriented(repo_root: Path, lib_path: Path) -> None
 
 
 def ensure_lib_exists(lib_path: Path, interface_key: str) -> None:
-    if lib_path.exists():
-        return
     repo_root = _find_repo_root(lib_path)
+    if interface_key == "multistep-pibt":
+        needs_rebuild = _needs_rebuild(lib_path, _multistep_pibt_sources(repo_root))
+    else:
+        needs_rebuild = not lib_path.exists()
+    if not needs_rebuild:
+        return
     if interface_key == "multistep-pibt" and shutil.which("cmake") is None:
         _run_direct_compile_multistep_pibt(repo_root, lib_path)
         if lib_path.exists():

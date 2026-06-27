@@ -41,7 +41,7 @@ class MultistepPibtLib:
     def load_library(self):
         ensure_lib_exists(lib_multistep_pibt_path, "multistep-pibt")
         self._lib = ctypes.CDLL(lib_multistep_pibt_path)
-        self._lib.run_multistep_pibt.argtypes = [
+        argtypes = [
             ctypes.c_char_p,
             ctypes.c_char_p,
             ctypes.c_int,
@@ -56,10 +56,26 @@ class MultistepPibtLib:
             ctypes.c_int,
             ctypes.c_int,
         ]
+        self._lib.run_multistep_pibt.argtypes = argtypes
         self._lib.run_multistep_pibt.restype = ctypes.c_char_p
+        self._lib.run_lacam_multistep_pibt.argtypes = argtypes
+        self._lib.run_lacam_multistep_pibt.restype = ctypes.c_char_p
 
-    def run(self, map_file_content: str, scene_file_content: str, num_agents: int, cfg):
-        result = self._lib.run_multistep_pibt(
+    def run(
+        self,
+        map_file_content: str,
+        scene_file_content: str,
+        num_agents: int,
+        cfg,
+        *,
+        use_lacam: bool = False,
+    ):
+        runner = (
+            self._lib.run_lacam_multistep_pibt
+            if use_lacam
+            else self._lib.run_multistep_pibt
+        )
+        result = runner(
             map_file_content.encode("utf-8"),
             scene_file_content.encode("utf-8"),
             ctypes.c_int(num_agents),
@@ -94,7 +110,14 @@ class MultistepPibtConfig(AlgoBase, extra="forbid"):
     seed: int = 0
 
 
+class LacamMultistepPibtConfig(MultistepPibtConfig):
+    name: Literal["LaCAMMultiStepPIBT"] = "LaCAMMultiStepPIBT"
+    macro_commit_steps: int = 1
+
+
 class MultistepPibtInference:
+    use_lacam = False
+
     def __init__(self, cfg: MultistepPibtConfig):
         self.cfg = cfg
         self.multistep_pibt_lib = MultistepPibtLib()
@@ -178,6 +201,7 @@ class MultistepPibtInference:
             self._format_scene(observations),
             len(observations),
             self.cfg,
+            use_lacam=self.use_lacam,
         )
         status = self._parse_status(output)
         parsed_paths = self._parse_position_lines(output)
@@ -255,3 +279,7 @@ class MultistepPibtInference:
         self.timed_out = False
         self._action_sequences = []
         self._plan_horizon = 0
+
+
+class LacamMultistepPibtInference(MultistepPibtInference):
+    use_lacam = True

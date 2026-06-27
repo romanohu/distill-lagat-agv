@@ -16,6 +16,7 @@ dependencies = [
     "pogema-toolbox-agv",
     "psutil>=5.7.0",
     "pytest>=8.4.1",
+    "sample-factory==2.1.1",
     "scipy>=1.1.0",
     "setuptools>=58.2.0",
     "torch>=2.8.0",
