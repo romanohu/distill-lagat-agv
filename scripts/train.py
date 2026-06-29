@@ -110,7 +110,7 @@ def main(cfg):
 
     # data aggregation by online expert
     oe = cfg.online_evaluation
-    expert = instantiate(cfg.expert)
+    expert = instantiate(cfg.expert) if oe.dataset_aggregation else None
     grid_config_generator = instantiate(cfg.grid_config)
     pyg_dataset_oe = []
 
